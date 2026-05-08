@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body { margin: 0; font-family: sans-serif; background: #f5f5f5; }
+    #map { height: 55vh; width: 100%; }
+    #resultados { padding: 10px; overflow-y: auto; height: 45vh; }
+    .tarjeta {
+      background: #fff;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 10px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    }
+    .tarjeta h3 { margin: 0 0 5px 0; font-size: 15px; color: #222; }
+    .tarjeta p  { margin: 3px 0; font-size: 13px; color: #555; }
+    .btn-nav {
+      background: #1a73e8; color: white; border: none;
+      padding: 7px 14px; border-radius: 8px;
+      margin-top: 8px; cursor: pointer; font-size: 13px;
+    }
+    #estado { padding: 8px 10px; font-size: 13px; text-align: center; }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+<div id="estado" style="color:#888;">Esperando ubicacion...</div>
+<div id="resultados"></div>
+
+<script>
+  var map = L.map('map').setView([40.4168, -3.7038], 14);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap'
+  }).addTo(map);
+
+  var marcadores = [];
+  var userMarker = null;
+
+  // App Inventor llama esta funcion para centrar el mapa en el usuario
+  function centrarMapa(lat, lng) {
+    lat = parseFloat(lat);
+    lng = parseFloat(lng);
+    map.setView([lat, lng], 15);
+    if (userMarker) map.removeLayer(userMarker);
+    userMarker = L.circleMarker([lat, lng], {
+      radius: 9, fillColor: '#e74c3c', color: '#fff', weight: 2, fillOpacity: 1
+    }).addTo(map).bindPopup('Tu ubicacion').openPopup();
+    document.getElementById('estado').innerText = '';
+  }
+
+  // App Inventor llama esta funcion con el JSON de Overpass como string
+  function recibirLugares(jsonStr, userLat, userLng, tipo) {
+    userLat = parseFloat(userLat);
+    userLng = parseFloat(userLng);
+
+    for (var i = 0; i < marcadores.length; i++) map.removeLayer(marcadores[i]);
+    marcadores = [];
+    document.getElementById('resultados').innerHTML = '';
+    document.getElementById('estado').innerText = '';
+
+    var data;
+    try {
+      data = JSON.parse(jsonStr);
+    } catch(e) {
+      document.getElementById('estado').style.color = 'red';
+      document.getElementById('estado').innerText = 'Error al leer los datos recibidos.';
+      return;
+    }
+
+    if (!data.elements || data.elements.length === 0) {
+      document.getElementById('estado').style.color = '#888';
+      document.getElementById('estado').innerText = 'No se encontraron lugares cercanos. Prueba otra categoria.';
+      return;
+    }
+
+    var vistos = 0;
+    for (var j = 0; j < data.elements.length && vistos < 6; j++) {
+      var lugar = data.elements[j];
+      var nombre = (lugar.tags && lugar.tags.name) ? lugar.tags.name : null;
+      if (!nombre) continue;
+
+      var pLat = lugar.lat || (lugar.center && lugar.center.lat);
+      var pLng = lugar.lon  || (lugar.center && lugar.center.lon);
+      if (!pLat || !pLng) continue;
+
+      vistos++;
+      var dist = calcularDistancia(userLat, userLng, pLat, pLng);
+      var id   = lugar.id;
+
+      var marker = L.marker([pLat, pLng]).addTo(map);
+      marker.bindPopup('<b>' + nombre + '</b><br>' + dist + ' m');
+      marcadores.push(marker);
+
+      var div = document.createElement('div');
+      div.className = 'tarjeta';
+      div.innerHTML =
+        '<h3>' + nombre + '</h3>' +
+        '<p>📍 A ' + dist + ' metros</p>' +
+        '<p id="t-' + id + '">🚶 Calculando tiempo...</p>' +
+        '<p id="d-' + id + '" style="font-style:italic;color:#777;"></p>' +
+        '<button class="btn-nav" onclick="navegar(' + pLat + ',' + pLng + ')">🧭 Navegar</button>';
+      document.getElementById('resultados').appendChild(div);
+    }
+
+    if (vistos === 0) {
+      document.getElementById('estado').style.color = '#888';
+      document.getElementById('estado').innerText = 'No se encontraron lugares con nombre en esta zona.';
+    }
+  }
+
+  // App Inventor llama esta funcion con el tiempo de OSRM
+  function recibirTiempo(id, minutos) {
+    var el = document.getElementById('t-' + id);
+    if (el) el.innerText = '🚶 ' + minutos + ' min a pie';
+  }
+
+  // App Inventor llama esta funcion con la descripcion de Groq
+  function recibirDescripcion(id, texto) {
+    var el = document.getElementById('d-' + id);
+    if (el) el.innerText = texto;
+  }
+
+  // Muestra mensaje de estado (buscando, error, etc.)
+  function mostrarEstado(msg, color) {
+    var el = document.getElementById('estado');
+    el.style.color = color || '#856404';
+    el.innerText = msg;
+  }
+
+  function navegar(lat, lng) {
+    window.location.href = 'https://www.google.com/maps/dir/?api=1&destination=' + lat + ',' + lng + '&travelmode=walking';
+  }
+
+  function calcularDistancia(lat1, lng1, lat2, lng2) {
+    var R = 6371000;
+    var dLat = (lat2 - lat1) * Math.PI / 180;
+    var dLng = (lng2 - lng1) * Math.PI / 180;
+    var a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+            Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) *
+            Math.sin(dLng/2) * Math.sin(dLng/2);
+    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)));
+  }
+</script>
+</body>
+</html>
